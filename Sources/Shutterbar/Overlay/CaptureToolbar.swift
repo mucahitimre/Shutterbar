@@ -8,6 +8,10 @@ final class CaptureToolbar: NSPanel {
     struct Actions {
         var close: () -> Void
         var setMode: (CaptureMode) -> Void
+        var toggleRectangle: () -> Void
+        var setAnnotationColor: (Annotation.Color) -> Void
+        var setAnnotationLineWidth: (Annotation.LineWidth) -> Void
+        var undoAnnotation: () -> Void
         var capture: () -> Void
         /// Builds the Options menu each time it opens (reflects current preferences).
         var optionsMenu: () -> NSMenu
@@ -15,10 +19,21 @@ final class CaptureToolbar: NSPanel {
 
     private let actions: Actions
     private var modeButtons: [CaptureMode: ToolbarToggleButton] = [:]
+    private let annotationDivider = CaptureToolbar.divider()
+    private let rectangleButton = ToolbarToggleButton(symbol: "rectangle", help: "Draw rectangle (D)")
+    private let colorButton = NSButton()
+    private let widthButton = NSButton()
+    private let undoButton = NSButton()
     private let optionsButton = NSButton()
+    private let stack = NSStackView()
+    private var annotationColor: Annotation.Color
+    private var annotationLineWidth: Annotation.LineWidth
+    private var hasPresented = false
 
-    init(mode: CaptureMode, actions: Actions) {
+    init(mode: CaptureMode, annotationColor: Annotation.Color, annotationLineWidth: Annotation.LineWidth, actions: Actions) {
         self.actions = actions
+        self.annotationColor = annotationColor
+        self.annotationLineWidth = annotationLineWidth
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -38,6 +53,18 @@ final class CaptureToolbar: NSPanel {
         background.state = .active
         background.maskImage = Self.roundedMask(radius: 12)
 
+        // A darker fill and a hairline edge keep the toolbar visible on any screenshot (the blur alone
+        // blends into dark or busy content).
+        let frameView = PassthroughView()
+        frameView.wantsLayer = true
+        frameView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.45).cgColor
+        frameView.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        frameView.layer?.borderWidth = 1
+        frameView.layer?.cornerRadius = 12
+        frameView.layer?.cornerCurve = .continuous
+        frameView.translatesAutoresizingMaskIntoConstraints = false
+        background.addSubview(frameView)
+
         let close = Self.iconButton(symbol: "xmark.circle.fill", size: 17, help: "Close (Esc)")
         close.contentTintColor = .secondaryLabelColor
         close.target = self
@@ -52,6 +79,46 @@ final class CaptureToolbar: NSPanel {
             modeButtons[mode] = button
             items.append(button)
         }
+        items.append(annotationDivider)
+
+        rectangleButton.target = self
+        rectangleButton.action = #selector(rectangleClicked)
+        items.append(rectangleButton)
+
+        colorButton.image = NSImage.annotationSwatch(annotationColor, diameter: 14)
+        colorButton.imagePosition = .imageOnly
+        colorButton.isBordered = false
+        colorButton.toolTip = "Rectangle color"
+        colorButton.setAccessibilityLabel("Rectangle color")
+        colorButton.target = self
+        colorButton.action = #selector(colorClicked)
+        Self.fixCompactButtonSize(colorButton)
+        items.append(colorButton)
+
+        widthButton.image = NSImage(systemSymbolName: "lineweight", accessibilityDescription: "Line width")?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+        widthButton.imagePosition = .imageOnly
+        widthButton.isBordered = false
+        widthButton.contentTintColor = .labelColor
+        widthButton.toolTip = "Line width"
+        widthButton.setAccessibilityLabel("Line width")
+        widthButton.target = self
+        widthButton.action = #selector(widthClicked)
+        Self.fixCompactButtonSize(widthButton)
+        items.append(widthButton)
+
+        undoButton.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: "Undo rectangle")?
+            .withSymbolConfiguration(.init(pointSize: 14, weight: .regular))
+        undoButton.imagePosition = .imageOnly
+        undoButton.isBordered = false
+        undoButton.contentTintColor = .labelColor
+        undoButton.toolTip = "Undo rectangle (⌘Z)"
+        undoButton.setAccessibilityLabel("Undo rectangle")
+        undoButton.target = self
+        undoButton.action = #selector(undoClicked)
+        Self.fixCompactButtonSize(undoButton)
+        items.append(undoButton)
+
         items.append(Self.divider())
 
         optionsButton.title = "Options"
@@ -68,25 +135,31 @@ final class CaptureToolbar: NSPanel {
         let capture = NSButton(title: "Capture", target: self, action: #selector(captureClicked))
         capture.bezelStyle = .rounded
         capture.controlSize = .regular
-        capture.font = .systemFont(ofSize: 13)
+        capture.font = .systemFont(ofSize: 13, weight: .semibold)
+        capture.bezelColor = .controlAccentColor
         items.append(capture)
 
-        let stack = NSStackView(views: items)
+        items.forEach(stack.addArrangedSubview)
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 6
         stack.setCustomSpacing(10, after: close)
         stack.setCustomSpacing(12, after: optionsButton)
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 10)
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 12)
         stack.translatesAutoresizingMaskIntoConstraints = false
         background.addSubview(stack)
         NSLayoutConstraint.activate([
+            frameView.leadingAnchor.constraint(equalTo: background.leadingAnchor),
+            frameView.trailingAnchor.constraint(equalTo: background.trailingAnchor),
+            frameView.topAnchor.constraint(equalTo: background.topAnchor),
+            frameView.bottomAnchor.constraint(equalTo: background.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: background.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: background.trailingAnchor),
             stack.topAnchor.constraint(equalTo: background.topAnchor),
             stack.bottomAnchor.constraint(equalTo: background.bottomAnchor),
         ])
         contentView = background
+        updateAnnotationControls(mode: mode, hasSelection: false, isRectangleActive: false, canUndo: false)
         setContentSize(stack.fittingSize)
         select(mode)
     }
@@ -96,13 +169,19 @@ final class CaptureToolbar: NSPanel {
 
     /// Bottom center of the screen, like the system toolbar.
     func present(on screen: NSScreen) {
+        hasPresented = true
         let frame = screen.frame
-        setFrameOrigin(CGPoint(x: frame.midX - self.frame.width / 2, y: frame.minY + 96))
+        let origin = CGPoint(x: frame.midX - self.frame.width / 2, y: frame.minY + 96)
+        // Rises into place so the eye catches it.
+        let rise: CGFloat = Motion.reduced ? 0 : 12
+        setFrameOrigin(CGPoint(x: origin.x, y: origin.y - rise))
         alphaValue = 0
         orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = Motion.duration(0.15)
+            context.duration = Motion.duration(0.22)
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             animator().alphaValue = 1
+            animator().setFrameOrigin(origin)
         }
     }
 
@@ -112,10 +191,72 @@ final class CaptureToolbar: NSPanel {
         }
     }
 
+    func updateAnnotationControls(mode: CaptureMode, hasSelection: Bool, isRectangleActive: Bool, canUndo: Bool) {
+        let isSelectionMode = mode == .selection
+        annotationDivider.isHidden = !isSelectionMode
+        rectangleButton.isHidden = !isSelectionMode
+        rectangleButton.isEnabled = isSelectionMode && hasSelection
+        rectangleButton.alphaValue = hasSelection ? 1 : 0.45
+        rectangleButton.isSelectedMode = isRectangleActive
+
+        let showStyleTools = isSelectionMode && isRectangleActive
+        colorButton.isHidden = !showStyleTools
+        widthButton.isHidden = !showStyleTools
+        undoButton.isHidden = !showStyleTools
+        undoButton.isEnabled = canUndo
+        undoButton.alphaValue = canUndo ? 1 : 0.4
+
+        resizeToFit()
+    }
+
+    private func resizeToFit() {
+        stack.layoutSubtreeIfNeeded()
+        let newSize = stack.fittingSize
+        guard newSize != frame.size else { return }
+        guard hasPresented else {
+            setContentSize(newSize)
+            return
+        }
+        var newOrigin = CGPoint(x: frame.midX - newSize.width / 2, y: frame.minY)
+        if let screenFrame = screen?.frame {
+            newOrigin.x = min(max(newOrigin.x, screenFrame.minX + 12), screenFrame.maxX - newSize.width - 12)
+        }
+        setFrame(CGRect(origin: newOrigin, size: newSize), display: true)
+    }
+
     // MARK: Actions
 
     @objc private func closeClicked() { actions.close() }
     @objc private func captureClicked() { actions.capture() }
+    @objc private func rectangleClicked() { actions.toggleRectangle() }
+    @objc private func undoClicked() { actions.undoAnnotation() }
+
+    @objc private func colorClicked() {
+        let menu = NSMenu()
+        menu.appearance = NSAppearance(named: .darkAqua)
+        for entry in Annotation.Color.namedPalette {
+            let item = ActionMenuItem(entry.title, checked: entry.color == annotationColor) { [weak self] in
+                self?.annotationColor = entry.color
+                self?.colorButton.image = NSImage.annotationSwatch(entry.color, diameter: 14)
+                self?.actions.setAnnotationColor(entry.color)
+            }
+            item.image = NSImage.annotationSwatch(entry.color, diameter: 12)
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: CGPoint(x: 0, y: colorButton.bounds.height + 6), in: colorButton)
+    }
+
+    @objc private func widthClicked() {
+        let menu = NSMenu()
+        menu.appearance = NSAppearance(named: .darkAqua)
+        for width in Annotation.LineWidth.allCases {
+            menu.addItem(ActionMenuItem(width.title, checked: width == annotationLineWidth) { [weak self] in
+                self?.annotationLineWidth = width
+                self?.actions.setAnnotationLineWidth(width)
+            })
+        }
+        menu.popUp(positioning: nil, at: CGPoint(x: 0, y: widthButton.bounds.height + 6), in: widthButton)
+    }
 
     @objc private func modeClicked(_ sender: NSButton) {
         let mode = CaptureMode.allCases[sender.tag]
@@ -130,6 +271,14 @@ final class CaptureToolbar: NSPanel {
     }
 
     // MARK: Building blocks
+
+    private static func fixCompactButtonSize(_ button: NSButton) {
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 30),
+            button.heightAnchor.constraint(equalToConstant: 32),
+        ])
+    }
 
     private static func iconButton(symbol: String, size: CGFloat, help: String) -> NSButton {
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: help)?
@@ -171,7 +320,7 @@ final class CaptureToolbar: NSPanel {
 final class ToolbarToggleButton: NSButton {
     var isSelectedMode = false {
         didSet {
-            layer?.backgroundColor = isSelectedMode ? NSColor.white.withAlphaComponent(0.18).cgColor : nil
+            layer?.backgroundColor = isSelectedMode ? NSColor.white.withAlphaComponent(0.24).cgColor : nil
             contentTintColor = isSelectedMode ? .labelColor : .secondaryLabelColor
             setAccessibilityValue(isSelectedMode ? "selected" : nil)
         }
@@ -180,7 +329,7 @@ final class ToolbarToggleButton: NSButton {
     init(symbol: String, help: String) {
         super.init(frame: .zero)
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: help)?
-            .withSymbolConfiguration(.init(pointSize: 17, weight: .regular))
+            .withSymbolConfiguration(.init(pointSize: 18, weight: .regular))
         imagePosition = .imageOnly
         isBordered = false
         toolTip = help
@@ -191,11 +340,32 @@ final class ToolbarToggleButton: NSButton {
         contentTintColor = .secondaryLabelColor
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 36),
-            heightAnchor.constraint(equalToConstant: 30),
+            widthAnchor.constraint(equalToConstant: 40),
+            heightAnchor.constraint(equalToConstant: 32),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+}
+
+/// Decoration that never takes clicks, so dragging the toolbar by its background still works.
+private final class PassthroughView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+extension NSImage {
+    static func annotationSwatch(_ color: Annotation.Color, diameter: CGFloat) -> NSImage {
+        let image = NSImage(size: CGSize(width: diameter, height: diameter), flipped: false) { rect in
+            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
+            NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha).setFill()
+            circle.fill()
+            NSColor.separatorColor.setStroke()
+            circle.lineWidth = 1
+            circle.stroke()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
 }

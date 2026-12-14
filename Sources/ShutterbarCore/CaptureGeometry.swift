@@ -78,6 +78,11 @@ public enum CaptureGeometry {
         CGPoint(x: min(max(point.x, 0), bounds.width), y: min(max(point.y, 0), bounds.height))
     }
 
+    public static func clamp(_ point: CGPoint, to rect: CGRect) -> CGPoint {
+        let rect = rect.standardized
+        return CGPoint(x: min(max(point.x, rect.minX), rect.maxX), y: min(max(point.y, rect.minY), rect.maxY))
+    }
+
     /// Shifts the rect inside the bounds while keeping its size (for moving).
     public static func keepInside(_ rect: CGRect, bounds: CGSize) -> CGRect {
         var rect = rect.standardized
@@ -101,6 +106,15 @@ public enum CaptureGeometry {
             dy = dy < 0 ? -side : side
         }
         return CGRect(x: anchor.x, y: anchor.y, width: dx, height: dy).standardized
+    }
+
+    /// Clamped rect inside an arbitrary bounding rect (e.g. drawing annotations inside the active selection).
+    public static func rect(from anchor: CGPoint, to current: CGPoint, square: Bool, in bounds: CGRect) -> CGRect {
+        let bounds = bounds.standardized
+        let localAnchor = CGPoint(x: anchor.x - bounds.minX, y: anchor.y - bounds.minY)
+        let localCurrent = CGPoint(x: current.x - bounds.minX, y: current.y - bounds.minY)
+        return rect(from: localAnchor, to: localCurrent, square: square, bounds: bounds.size)
+            .offsetBy(dx: bounds.minX, dy: bounds.minY)
     }
 
     public static func isClick(_ rect: CGRect) -> Bool {

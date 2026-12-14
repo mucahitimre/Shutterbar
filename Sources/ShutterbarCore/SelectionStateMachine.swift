@@ -7,17 +7,38 @@ public struct SelectionStateMachine: Sendable {
         case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
     }
 
+    public enum OverlayTool: Equatable, Sendable {
+        case rectangle
+    }
+
+    public struct OverlayRectangle: Equatable, Sendable {
+        public var rect: CGRect
+        public var color: Annotation.Color
+        public var lineWidth: CGFloat
+
+        public init(rect: CGRect, color: Annotation.Color = .red, lineWidth: CGFloat = Annotation.LineWidth.medium.pixels) {
+            self.rect = rect
+            self.color = color
+            self.lineWidth = lineWidth
+        }
+    }
+
     public enum Phase: Equatable, Sendable {
         case idle
         case drawing(anchor: CGPoint)
         case moving(grabOffset: CGVector)
         case resizing(Handle, original: CGRect)
+        case drawingAnnotation(anchor: CGPoint)
     }
 
     public enum Key: Equatable, Sendable {
         case escape, enter, delete, space, activeScreen
         /// ⌘C: copy the selection to the clipboard only.
         case copy
+        /// D: toggle rectangle drawing tool when a selection exists.
+        case toggleRectangleTool
+        /// ⌘Z / ⇧⌘Z: undo or redo overlay rectangles.
+        case undoAnnotation, redoAnnotation
         /// 1…9, 0: the whole monitor at that position (0 = tenth). Zero-based index.
         case screen(Int)
         case arrow(dx: Int, dy: Int)
@@ -60,6 +81,15 @@ public struct SelectionStateMachine: Sendable {
     public private(set) var preview: CGRect?
     public private(set) var phase: Phase = .idle
     public private(set) var cursor: CGPoint = .zero
+    public private(set) var activeTool: OverlayTool?
+    public private(set) var drawnRectangles: [OverlayRectangle] = []
+    private var redoRectangles: [OverlayRectangle] = []
+    public private(set) var draftRectangle: OverlayRectangle?
+    public var annotationColor: Annotation.Color = .red
+    public var annotationLineWidth: CGFloat = Annotation.LineWidth.medium.pixels
+
+    public var canUndoAnnotation: Bool { !drawnRectangles.isEmpty }
+    public var canRedoAnnotation: Bool { !redoRectangles.isEmpty }
 
     /// Windows at freeze time (display-local, front to back).
     public var windowRects: [CGRect] = [] {
@@ -76,6 +106,7 @@ public struct SelectionStateMachine: Sendable {
             selection = nil
             pickedWindow = nil
             phase = .idle
+            clearAnnotations()
             if !mode.selectsRegion { preview = nil }
             updateHover()
         }
@@ -126,6 +157,14 @@ public struct SelectionStateMachine: Sendable {
         // Window and screen modes only react to clicks (on mouse up).
         guard mode.selectsRegion else { return .none }
 
+        if activeTool == .rectangle {
+            guard let selection, selection.insetBy(dx: -2, dy: -2).contains(point) else { return .none }
+            let anchor = CaptureGeometry.clamp(point, to: selection)
+            phase = .drawingAnnotation(anchor: anchor)
+            draftRectangle = nil
+            return .none
+        }
+
         if !quickCapture, let selection, !modifiers.contains(.newSelection) {
             if clickCount >= 2, selection.contains(point) {
                 return .capture(selection)
@@ -174,6 +213,18 @@ public struct SelectionStateMachine: Sendable {
             self.selection = visible.isNull ? .zero : visible
         case .resizing(let handle, let original):
             selection = Self.resize(original, handle: handle, to: point)
+        case .drawingAnnotation(var anchor):
+            guard let selection else { return }
+            let clamped = CaptureGeometry.clamp(point, to: selection)
+            if modifiers.contains(.move) {
+                let prev = CaptureGeometry.clamp(previous, to: selection)
+                anchor = CaptureGeometry.clamp(
+                    CGPoint(x: anchor.x + clamped.x - prev.x, y: anchor.y + clamped.y - prev.y),
+                    to: selection
+                )
+                phase = .drawingAnnotation(anchor: anchor)
+            }
+            updateDrawingAnnotation(anchor: anchor, selection: selection)
         }
     }
 
@@ -218,6 +269,14 @@ public struct SelectionStateMachine: Sendable {
                 self.selection = nil
             }
             return .none
+        case .drawingAnnotation:
+            let finishedDraft = draftRectangle
+            draftRectangle = nil
+            if let finishedDraft, !CaptureGeometry.isClick(finishedDraft.rect) {
+                drawnRectangles.append(finishedDraft)
+                redoRectangles.removeAll()
+            }
+            return .none
         case .idle:
             return .none
         }
@@ -230,8 +289,13 @@ public struct SelectionStateMachine: Sendable {
     /// If Shift/⌥ changes while drawing, recompute the rect with the current cursor.
     public mutating func modifiersChanged(_ modifiers: Modifiers) {
         self.modifiers = modifiers
-        if case .drawing(let anchor) = phase {
+        switch phase {
+        case .drawing(let anchor):
             updateDrawing(anchor: anchor)
+        case .drawingAnnotation(let anchor):
+            if let selection { updateDrawingAnnotation(anchor: anchor, selection: selection) }
+        default:
+            break
         }
     }
 
@@ -240,14 +304,36 @@ public struct SelectionStateMachine: Sendable {
     public mutating func key(_ key: Key, modifiers: Modifiers = []) -> Output {
         switch key {
         case .escape:
+            if case .drawingAnnotation = phase {
+                phase = .idle
+                draftRectangle = nil
+                return .none
+            }
+            if activeTool != nil {
+                activeTool = nil
+                return .none
+            }
             return .cancel
         case .enter:
             if mode == .screen { return .captureActiveScreen }
             return acceptRect().map(Output.capture) ?? .none
         case .copy:
             return acceptRect().map(Output.copy) ?? .none
+        case .toggleRectangleTool:
+            guard mode == .selection, selection != nil, phase == .idle else { return .none }
+            activeTool = activeTool == .rectangle ? nil : .rectangle
+            return .none
+        case .undoAnnotation:
+            guard phase == .idle, let last = drawnRectangles.popLast() else { return .none }
+            redoRectangles.append(last)
+            return .none
+        case .redoAnnotation:
+            guard phase == .idle, let next = redoRectangles.popLast() else { return .none }
+            drawnRectangles.append(next)
+            return .none
         case .delete:
             selection = nil
+            clearAnnotations()
             phase = .idle
             updateHover()
             return .none
@@ -260,14 +346,19 @@ public struct SelectionStateMachine: Sendable {
         case .arrow(let dx, let dy):
             let step = (modifiers.contains(.shift) ? 10 : 1) / pixelScale
             let delta = CGVector(dx: CGFloat(dx) * step, dy: CGFloat(dy) * step)
-            if phase == .idle, let selection {
+            if phase == .idle, activeTool == nil, let selection {
                 self.selection = CaptureGeometry.keepInside(selection.offsetBy(dx: delta.dx, dy: delta.dy), bounds: bounds)
                 return .none
             }
             cursor = CaptureGeometry.clamp(CGPoint(x: cursor.x + delta.dx, y: cursor.y + delta.dy), to: bounds)
             lastPoint = cursor
-            if case .drawing(let anchor) = phase {
+            switch phase {
+            case .drawing(let anchor):
                 updateDrawing(anchor: anchor)
+            case .drawingAnnotation(let anchor):
+                if let selection { updateDrawingAnnotation(anchor: anchor, selection: selection) }
+            default:
+                break
             }
             return .warpCursor(cursor)
         }
@@ -278,8 +369,27 @@ public struct SelectionStateMachine: Sendable {
         selection = nil
         pickedWindow = nil
         preview = nil
+        clearAnnotations()
         phase = .idle
         hoveredWindow = nil
+    }
+
+    /// Converts drawn rectangles to cropped-image pixel annotations (clipped to `selection`).
+    public func annotations(in selection: CGRect, scale: CGFloat) -> [Annotation] {
+        let selection = selection.standardized
+        let cropOriginX = floor(selection.minX * scale)
+        let cropOriginY = floor(selection.minY * scale)
+        return drawnRectangles.compactMap { item in
+            let clipped = item.rect.standardized.intersection(selection)
+            guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return nil }
+            let pixelRect = CGRect(
+                x: clipped.minX * scale - cropOriginX,
+                y: clipped.minY * scale - cropOriginY,
+                width: clipped.width * scale,
+                height: clipped.height * scale
+            )
+            return Annotation(.rectangle(pixelRect), color: item.color, lineWidth: item.lineWidth)
+        }
     }
 
     // MARK: Handles
@@ -305,11 +415,11 @@ public struct SelectionStateMachine: Sendable {
 
     public var pointerZone: PointerZone {
         switch phase {
-        case .drawing: return .draw
+        case .drawing, .drawingAnnotation: return .draw
         case .moving: return .moving
         case .resizing(let handle, _): return .resize(handle)
         case .idle:
-            guard mode.selectsRegion, !quickCapture, let selection else { return .draw }
+            guard activeTool == nil, mode.selectsRegion, !quickCapture, let selection else { return .draw }
             if let handle = handle(at: cursor) { return .resize(handle) }
             return selection.contains(cursor) ? .move : .draw
         }
@@ -359,6 +469,19 @@ public struct SelectionStateMachine: Sendable {
         preview = nil
         // The highlight goes away once a drag starts; it stays while the drag is small enough to count as a click.
         if !CaptureGeometry.isClick(rect) { hoveredWindow = nil }
+    }
+
+    private mutating func updateDrawingAnnotation(anchor: CGPoint, selection: CGRect) {
+        let clampedCursor = CaptureGeometry.clamp(cursor, to: selection)
+        let rect = CaptureGeometry.rect(from: anchor, to: clampedCursor, square: modifiers.contains(.shift), in: selection)
+        draftRectangle = OverlayRectangle(rect: rect, color: annotationColor, lineWidth: annotationLineWidth)
+    }
+
+    private mutating func clearAnnotations() {
+        activeTool = nil
+        draftRectangle = nil
+        drawnRectangles.removeAll()
+        redoRectangles.removeAll()
     }
 
     /// Highlight only when there is no selection and the mouse is idle.

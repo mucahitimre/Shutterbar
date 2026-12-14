@@ -8,6 +8,7 @@ final class StatusItemController: NSObject {
         var captureRegion: () -> Void
         var captureLastRegion: () -> Void
         var captureScrolling: () -> Void
+        var openFolder: () -> Void
         var openSettings: () -> Void
     }
 
@@ -55,6 +56,8 @@ final class StatusItemController: NSObject {
         afterCapture.submenu = afterCaptureMenu
         menu.addItem(afterCapture)
 
+        menu.addItem(item("Open Folder", symbol: "folder", action: #selector(openFolder)))
+
         menu.addItem(.separator())
 
         menu.addItem(item("About \(AppInfo.name)", symbol: "info.circle", action: #selector(showAbout)))
@@ -94,6 +97,7 @@ final class StatusItemController: NSObject {
     @objc private func captureRegion() { actions.captureRegion() }
     @objc private func captureLastRegion() { actions.captureLastRegion() }
     @objc private func captureScrolling() { actions.captureScrolling() }
+    @objc private func openFolder() { actions.openFolder() }
     @objc private func openSettings() { actions.openSettings() }
 
     @objc private func showAbout() {

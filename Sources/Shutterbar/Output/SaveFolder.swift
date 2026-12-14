@@ -25,6 +25,20 @@ enum SaveFolder {
         return url
     }
 
+    /// Opens the active save folder in Finder, creating the default folder first if needed.
+    static func open(bookmark: Data?) {
+        do {
+            try withRoot(bookmark: bookmark) { url in
+                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                NSWorkspace.shared.open(url)
+            }
+        } catch {
+            let fallback = defaultRoot
+            try? FileManager.default.createDirectory(at: fallback, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(fallback)
+        }
+    }
+
     /// Runs in the root folder; for a chosen folder, starts access and stops it when done.
     /// Throws `FolderError.bookmarkStale` if the bookmark cannot be resolved; the caller falls back to the default.
     static func withRoot<T>(bookmark: Data?, _ body: (URL) throws -> T) throws -> T {

@@ -41,30 +41,9 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    enum Width: CaseIterable, Identifiable {
-        case thin, medium, thick
+    typealias Width = Annotation.LineWidth
 
-        var id: Self { self }
-
-        var title: String {
-            switch self {
-            case .thin: "Thin"
-            case .medium: "Medium"
-            case .thick: "Thick"
-            }
-        }
-
-        /// Image pixels.
-        var pixels: CGFloat {
-            switch self {
-            case .thin: 3
-            case .medium: 6
-            case .thick: 12
-            }
-        }
-    }
-
-    static let palette: [Annotation.Color] = [.red, .yellow, .green, .blue, .black, .white]
+    static let palette: [Annotation.Color] = Annotation.Color.palette
 
     @Published var tool: Tool = .arrow
     @Published var color: Annotation.Color = .red

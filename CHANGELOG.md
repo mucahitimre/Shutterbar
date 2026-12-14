@@ -4,9 +4,15 @@ All notable changes to Shutterbar (called MacShot up to 0.3.2) are documented he
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
+### Added
+- Overlay rectangle drawing tool: after selecting a region, press **D** (or click the rectangle button in the toolbar) to draw rectangles inside the selection (`Shift` for square, `⌘Z`/`⇧⌘Z` to undo/redo, with selectable color and line width); press **D** again or **Esc** to return to selection editing.
+- **Open Folder** item in the menu bar menu to open the active screenshot save folder directly in Finder.
+
 ### Changed
 - The selection border now shows animated marching ants (dashes that crawl along the edge), as in ShareX. It stays still when Reduce Motion is on.
-- The screen is dimmed as soon as a capture starts (as in ShareX); the hovered window and the selection stay bright.
+- The screen is dimmed as soon as a capture starts (45% dim, as in ShareX); the hovered window and the selection stay bright.
 - The capture toolbar stands out more: a darker background with a light edge, larger mode buttons, an accent-colored Capture button, and it rises into place when it appears.
 
 ### Fixed
@@ -68,7 +74,8 @@ All notable changes to Shutterbar (called MacShot up to 0.3.2) are documented he
 - Last region: remembered across relaunches, previewed in the overlay, captured directly with ⌥⇧5, with a fallback when the display layout changed.
 - Magnifier, launch at login, permission onboarding, hotkey registration check with fallback shortcuts.
 
-[Unreleased]: https://github.com/mucahitimre/Shutterbar/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/mucahitimre/Shutterbar/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/mucahitimre/Shutterbar/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/mucahitimre/Shutterbar/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/mucahitimre/Shutterbar/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/mucahitimre/Shutterbar/compare/v0.3.0...v0.3.1

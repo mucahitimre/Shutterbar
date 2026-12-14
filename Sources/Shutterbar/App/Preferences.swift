@@ -20,6 +20,8 @@ final class Preferences: ObservableObject {
         static let rememberLastSelection = "rememberLastSelection"
         static let playSound = "playSound"
         static let autoScroll = "autoScroll"
+        static let annotationColor = "annotationColor"
+        static let annotationLineWidth = "annotationLineWidth"
     }
 
     private let defaults: UserDefaults
@@ -82,6 +84,20 @@ final class Preferences: ObservableObject {
         didSet { defaults.set(autoScroll, forKey: Key.autoScroll) }
     }
 
+    /// Overlay rectangle drawing color; remembered across captures.
+    @Published var annotationColor: Annotation.Color {
+        didSet {
+            if let id = annotationColor.paletteID {
+                defaults.set(id, forKey: Key.annotationColor)
+            }
+        }
+    }
+
+    /// Overlay rectangle drawing line width; remembered across captures.
+    @Published var annotationLineWidth: Annotation.LineWidth {
+        didSet { defaults.set(annotationLineWidth.rawValue, forKey: Key.annotationLineWidth) }
+    }
+
     /// Security-scoped bookmark of the folder the user chose; if nil, the default folder.
     @Published var saveFolderBookmark: Data? {
         didSet { defaults.set(saveFolderBookmark, forKey: Key.saveFolderBookmark) }
@@ -102,6 +118,8 @@ final class Preferences: ObservableObject {
             Key.rememberLastSelection: true,
             Key.playSound: true,
             Key.autoScroll: true,
+            Key.annotationColor: "red",
+            Key.annotationLineWidth: Annotation.LineWidth.medium.rawValue,
         ])
         afterCaptureTasks = AfterCaptureTask(rawValue: defaults.integer(forKey: Key.afterCaptureTasks))
         quickCapture = defaults.bool(forKey: Key.quickCapture)
@@ -115,6 +133,8 @@ final class Preferences: ObservableObject {
         rememberLastSelection = defaults.bool(forKey: Key.rememberLastSelection)
         playSound = defaults.bool(forKey: Key.playSound)
         autoScroll = defaults.bool(forKey: Key.autoScroll)
+        annotationColor = defaults.string(forKey: Key.annotationColor).flatMap(Annotation.Color.from(id:)) ?? .red
+        annotationLineWidth = defaults.string(forKey: Key.annotationLineWidth).flatMap(Annotation.LineWidth.init(rawValue:)) ?? .medium
         saveFolderBookmark = defaults.data(forKey: Key.saveFolderBookmark)
     }
 

@@ -9,7 +9,7 @@ enum CaptureIntent {
 
 enum OverlayResult {
     /// `isWindow`: an unmodified window picked by clicking; not stored as the last region.
-    case region(DisplaySnapshot, CGRect, CaptureIntent, isWindow: Bool)
+    case region(DisplaySnapshot, CGRect, CaptureIntent, isWindow: Bool, annotations: [Annotation] = [])
     /// Scrolling mode: start a scrolling session for this region (frames are captured live while scrolling).
     case scrolling(DisplaySnapshot, CGRect, CaptureIntent, isWindow: Bool)
     case screens([DisplaySnapshot])
@@ -93,19 +93,35 @@ final class OverlayController: OverlayViewDelegate {
         CATransaction.flush()
 
         // The toolbar comes right after the frozen frame is on screen, on the screen under the mouse.
-        let toolbar = CaptureToolbar(mode: preferences.captureMode, actions: .init(
-            close: { [weak self] in self?.finish(.cancelled) },
-            setMode: { [weak self] mode in
-                self?.preferences.captureMode = mode
-                self?.applyPreferences()
-            },
-            capture: { [weak self] in self?.activeView?.performCapture() },
-            optionsMenu: { [weak self] in self?.makeOptionsMenu() ?? NSMenu() }
-        ))
+        let toolbar = CaptureToolbar(
+            mode: preferences.captureMode,
+            annotationColor: preferences.annotationColor,
+            annotationLineWidth: preferences.annotationLineWidth,
+            actions: .init(
+                close: { [weak self] in self?.finish(.cancelled) },
+                setMode: { [weak self] mode in
+                    self?.preferences.captureMode = mode
+                    self?.applyPreferences()
+                },
+                toggleRectangle: { [weak self] in self?.activeView?.toggleRectangleTool() },
+                setAnnotationColor: { [weak self] color in
+                    self?.preferences.annotationColor = color
+                    self?.applyPreferences()
+                },
+                setAnnotationLineWidth: { [weak self] width in
+                    self?.preferences.annotationLineWidth = width
+                    self?.applyPreferences()
+                },
+                undoAnnotation: { [weak self] in self?.activeView?.undoAnnotation() },
+                capture: { [weak self] in self?.activeView?.performCapture() },
+                optionsMenu: { [weak self] in self?.makeOptionsMenu() ?? NSMenu() }
+            )
+        )
         if let screen = active.flatMap({ view in screens.first { $0.displayID == view.snapshot.displayID } }) ?? NSScreen.main {
             toolbar.present(on: screen)
         }
         self.toolbar = toolbar
+        syncToolbar()
     }
 
     /// The view the toolbar's Capture button acts on: the key overlay, else the one under the mouse.
@@ -121,9 +137,23 @@ final class OverlayController: OverlayViewDelegate {
                 mode: preferences.captureMode,
                 quickCapture: preferences.quickCapture,
                 snapsWindows: preferences.windowSnap,
-                showsMagnifier: preferences.magnifier
+                showsMagnifier: preferences.magnifier,
+                annotationColor: preferences.annotationColor,
+                annotationLineWidth: preferences.annotationLineWidth
             )
         }
+        syncToolbar()
+    }
+
+    private func syncToolbar() {
+        guard let toolbar else { return }
+        let machine = activeView?.machine
+        toolbar.updateAnnotationControls(
+            mode: preferences.captureMode,
+            hasSelection: machine?.selection != nil,
+            isRectangleActive: machine?.activeTool == .rectangle,
+            canUndo: machine?.canUndoAnnotation == true
+        )
     }
 
     private func makeOptionsMenu() -> NSMenu {
@@ -223,9 +253,12 @@ final class OverlayController: OverlayViewDelegate {
 
     private func regionResult(_ view: OverlayView, _ rect: CGRect, _ intent: CaptureIntent) -> OverlayResult {
         let isWindow = view.machine.selectionIsWindow
-        return view.machine.mode == .scrolling
-            ? .scrolling(view.snapshot, rect, intent, isWindow: isWindow)
-            : .region(view.snapshot, rect, intent, isWindow: isWindow)
+        if view.machine.mode == .scrolling {
+            return .scrolling(view.snapshot, rect, intent, isWindow: isWindow)
+        }
+        let scale = CaptureGeometry.scale(imagePixelWidth: view.snapshot.image.width, displayPointWidth: view.snapshot.frame.size.width)
+        let annotations = view.machine.annotations(in: rect, scale: scale)
+        return .region(view.snapshot, rect, intent, isWindow: isWindow, annotations: annotations)
     }
 
     func overlayViewDidBeginSelection(_ view: OverlayView) {
@@ -245,5 +278,12 @@ final class OverlayController: OverlayViewDelegate {
         // Don't change the key window during a drag; the selection stays on the screen where it started.
         guard NSEvent.pressedMouseButtons == 0 else { return }
         makeKey(view)
+        syncToolbar()
+    }
+
+    func overlayViewDidUpdateState(_ view: OverlayView) {
+        if view === activeView {
+            syncToolbar()
+        }
     }
 }

@@ -30,7 +30,49 @@ public struct Annotation: Equatable, Sendable {
         public static let black = Color(red: 0, green: 0, blue: 0)
         public static let white = Color(red: 1, green: 1, blue: 1)
 
+        public static let namedPalette: [(id: String, title: String, color: Color)] = [
+            ("red", "Red", .red),
+            ("yellow", "Yellow", .yellow),
+            ("green", "Green", .green),
+            ("blue", "Blue", .blue),
+            ("black", "Black", .black),
+            ("white", "White", .white),
+        ]
+
+        public static let palette: [Color] = namedPalette.map(\.color)
+
+        public static func from(id: String) -> Color? {
+            namedPalette.first { $0.id == id }?.color
+        }
+
+        public var paletteID: String? {
+            Self.namedPalette.first { $0.color == self }?.id
+        }
+
         var cgColor: CGColor { CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }
+    }
+
+    public enum LineWidth: String, CaseIterable, Identifiable, Sendable {
+        case thin, medium, thick
+
+        public var id: Self { self }
+
+        public var title: String {
+            switch self {
+            case .thin: "Thin"
+            case .medium: "Medium"
+            case .thick: "Thick"
+            }
+        }
+
+        /// Image pixels.
+        public var pixels: CGFloat {
+            switch self {
+            case .thin: 3
+            case .medium: 6
+            case .thick: 12
+            }
+        }
     }
 
     public var shape: Shape

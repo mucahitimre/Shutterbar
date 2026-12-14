@@ -81,11 +81,12 @@ final class CaptureCoordinator {
         switch result {
         case .cancelled:
             Log.capture.info("Cancelled")
-        case .region(let snapshot, let rect, let intent, let isWindow):
-            guard let image = ImageCropper.crop(snapshot.image, pointRect: rect, displayPointSize: snapshot.frame.size) else {
+        case .region(let snapshot, let rect, let intent, let isWindow, let annotations):
+            guard let cropped = ImageCropper.crop(snapshot.image, pointRect: rect, displayPointSize: snapshot.frame.size) else {
                 Log.capture.error("Crop is empty: \(String(describing: rect), privacy: .public)")
                 return
             }
+            let image = annotations.isEmpty ? cropped : (AnnotationRenderer.render(annotations, on: cropped) ?? cropped)
             if isWindow {
                 Log.capture.info("Window capture; last region unchanged")
             } else {
@@ -131,7 +132,7 @@ final class CaptureCoordinator {
         guard seconds > 0 else { return result }
         let displays: [DisplaySnapshot] = switch result {
         case .cancelled, .scrolling: []
-        case .region(let snapshot, _, _, _): [snapshot]
+        case .region(let snapshot, _, _, _, _): [snapshot]
         case .screens(let snapshots): snapshots
         }
         guard let first = displays.first else { return result }
@@ -144,7 +145,8 @@ final class CaptureCoordinator {
                 fresh.append(try await snapshotter.snapshot(displayID: display.displayID))
             }
             return switch result {
-            case .region(_, let rect, let intent, let isWindow): .region(fresh[0], rect, intent, isWindow: isWindow)
+            case .region(_, let rect, let intent, let isWindow, let annotations):
+                .region(fresh[0], rect, intent, isWindow: isWindow, annotations: annotations)
             case .screens: .screens(fresh)
             case .cancelled, .scrolling: result
             }

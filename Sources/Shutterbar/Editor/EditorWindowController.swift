@@ -303,12 +303,12 @@ extension EditorWindowController: NSToolbarDelegate, NSToolbarItemValidation, NS
 
     private func syncColor() {
         guard let item = colorItem else { return }
-        item.image = Self.swatch(model.color, diameter: 16)
+        item.image = NSImage.annotationSwatch(model.color, diameter: 16)
         let menu = NSMenu()
-        for (color, name) in zip(EditorModel.palette, ["Red", "Yellow", "Green", "Blue", "Black", "White"]) {
-            let entry = ActionMenuItem(name, checked: color == model.color) { [weak self] in self?.model.color = color }
-            entry.image = Self.swatch(color, diameter: 12)
-            menu.addItem(entry)
+        for entry in Annotation.Color.namedPalette {
+            let item = ActionMenuItem(entry.title, checked: entry.color == model.color) { [weak self] in self?.model.color = entry.color }
+            item.image = NSImage.annotationSwatch(entry.color, diameter: 12)
+            menu.addItem(item)
         }
         item.menu = menu
     }
@@ -335,20 +335,6 @@ extension EditorWindowController: NSToolbarDelegate, NSToolbarItemValidation, NS
 
     private static func symbol(_ name: String, _ description: String) -> NSImage {
         NSImage(systemSymbolName: name, accessibilityDescription: description) ?? NSImage()
-    }
-
-    private static func swatch(_ color: Annotation.Color, diameter: CGFloat) -> NSImage {
-        let image = NSImage(size: CGSize(width: diameter, height: diameter), flipped: false) { rect in
-            let circle = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
-            NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha).setFill()
-            circle.fill()
-            NSColor.separatorColor.setStroke()
-            circle.lineWidth = 1
-            circle.stroke()
-            return true
-        }
-        image.isTemplate = false
-        return image
     }
 }
 

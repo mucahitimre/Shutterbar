@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             captureRegion: { [weak self] in self?.handle(.region) },
             captureLastRegion: { [weak self] in self?.handle(.lastRegion) },
             captureScrolling: { [weak self] in self?.handle(.scrolling) },
+            openFolder: { SaveFolder.open(bookmark: Preferences.shared.saveFolderBookmark) },
             openSettings: { [weak self] in self?.settings?.show() }
         ), preferences: .shared)
 

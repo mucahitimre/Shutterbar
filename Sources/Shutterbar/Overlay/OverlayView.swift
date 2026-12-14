@@ -8,6 +8,7 @@ protocol OverlayViewDelegate: AnyObject {
     func overlayViewDidBeginSelection(_ view: OverlayView)
     func overlayViewMouseEntered(_ view: OverlayView)
     func overlayView(_ view: OverlayView, didChangeMagnifierPixelCount count: Int)
+    func overlayViewDidUpdateState(_ view: OverlayView)
 }
 
 /// Shows the frozen frame, dims outside the selection, draws the selection border and labels.
@@ -18,6 +19,7 @@ final class OverlayView: NSView {
     private(set) var machine: SelectionStateMachine
 
     private let imageView = PassthroughImageView()
+    private let annotationsView: OverlayAnnotationsView
     private let dimLayer = CAShapeLayer()
     private let tintLayer = CAShapeLayer()
     private let previewLayer = CAShapeLayer()
@@ -30,6 +32,15 @@ final class OverlayView: NSView {
     private let magnifier: MagnifierView?
     private var magnifierEnabled = true
     private var scrollAccumulator: CGFloat = 0
+    private var lastShownTool: SelectionStateMachine.OverlayTool?
+    private var lastReportedToolbarState: ToolbarState?
+
+    private struct ToolbarState: Equatable {
+        let mode: CaptureMode
+        let hasSelection: Bool
+        let activeTool: SelectionStateMachine.OverlayTool?
+        let canUndo: Bool
+    }
 
     init(snapshot: DisplaySnapshot, quickCapture: Bool, magnifierPixelCount: Int?, preview: CGRect?) {
         self.snapshot = snapshot
@@ -40,6 +51,9 @@ final class OverlayView: NSView {
             preview: preview
         )
         magnifier = magnifierPixelCount.map { MagnifierView(image: snapshot.image, pixelCount: $0) }
+        annotationsView = OverlayAnnotationsView(
+            scale: CaptureGeometry.scale(imagePixelWidth: snapshot.image.width, displayPointWidth: snapshot.frame.size.width)
+        )
         super.init(frame: CGRect(origin: .zero, size: snapshot.frame.size))
         wantsLayer = true
 
@@ -49,11 +63,15 @@ final class OverlayView: NSView {
         imageView.autoresizingMask = [.width, .height]
         addSubview(imageView)
 
+        annotationsView.frame = bounds
+        annotationsView.autoresizingMask = [.width, .height]
+        addSubview(annotationsView)
+
         // Styling: the screen is dimmed from the start (as in ShareX) except the hovered window or the selection,
         // a thin white border with marching ants and a soft shadow, round handles, and an accent-colored tint
         // for windows / screens.
         dimLayer.fillRule = .evenOdd
-        dimLayer.fillColor = NSColor.black.withAlphaComponent(0.35).cgColor
+        dimLayer.fillColor = NSColor.black.withAlphaComponent(0.45).cgColor
 
         tintLayer.fillColor = NSColor.controlAccentColor.withAlphaComponent(0.22).cgColor
         tintLayer.strokeColor = NSColor.controlAccentColor.withAlphaComponent(0.8).cgColor
@@ -199,14 +217,36 @@ final class OverlayView: NSView {
     }
 
     /// Mode and live preference changes from the capture toolbar.
-    func apply(mode: CaptureMode, quickCapture: Bool, snapsWindows: Bool, showsMagnifier: Bool) {
+    func apply(
+        mode: CaptureMode,
+        quickCapture: Bool,
+        snapsWindows: Bool,
+        showsMagnifier: Bool,
+        annotationColor: Annotation.Color,
+        annotationLineWidth: Annotation.LineWidth
+    ) {
         machine.mode = mode
         machine.quickCapture = quickCapture
         machine.snapsWindowsInSelection = snapsWindows
+        machine.annotationColor = annotationColor
+        machine.annotationLineWidth = annotationLineWidth.pixels
         magnifierEnabled = showsMagnifier
+        if machine.activeTool == nil { lastShownTool = nil }
         window?.invalidateCursorRects(for: self)
         currentCursor.set()
         refresh()
+    }
+
+    func toggleRectangleTool() {
+        let output = machine.key(.toggleRectangleTool)
+        refresh(announceToolChange: true)
+        emit(output)
+    }
+
+    func undoAnnotation() {
+        let output = machine.key(.undoAnnotation)
+        refresh()
+        emit(output)
     }
 
     /// The toolbar's Capture button: same as Enter.
@@ -293,9 +333,18 @@ final class OverlayView: NSView {
 
     /// ⌘ combinations arrive here before keyDown.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard Self.isCopy(event) else { return super.performKeyEquivalent(with: event) }
-        emit(machine.key(.copy))
-        return true
+        if Self.isCopy(event) {
+            emit(machine.key(.copy))
+            return true
+        }
+        if let shortcut = Self.undoOrRedo(event),
+           machine.activeTool != nil || machine.canUndoAnnotation || machine.canRedoAnnotation {
+            let output = machine.key(shortcut)
+            refresh()
+            emit(output)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -304,7 +353,7 @@ final class OverlayView: NSView {
             return
         }
         let output = machine.key(key, modifiers: modifiers(of: event))
-        refresh()
+        refresh(announceToolChange: key == .toggleRectangleTool || key == .escape)
         emit(output)
     }
 
@@ -314,8 +363,20 @@ final class OverlayView: NSView {
         return event.keyCode == kVK_ANSI_C || event.charactersIgnoringModifiers?.lowercased() == "c"
     }
 
+    static func undoOrRedo(_ event: NSEvent) -> SelectionStateMachine.Key? {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags.contains(.command), !flags.contains(.control), !flags.contains(.option) else { return nil }
+        guard event.keyCode == kVK_ANSI_Z || event.charactersIgnoringModifiers?.lowercased() == "z" else { return nil }
+        return flags.contains(.shift) ? .redoAnnotation : .undoAnnotation
+    }
+
     static func key(for event: NSEvent) -> SelectionStateMachine.Key? {
         if isCopy(event) { return .copy }
+        if let shortcut = undoOrRedo(event) { return shortcut }
+        let noMods = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+        if noMods, event.charactersIgnoringModifiers?.lowercased() == "d" {
+            return .toggleRectangleTool
+        }
         switch Int(event.keyCode) {
         case kVK_Escape: return .escape
         case kVK_Return, kVK_ANSI_KeypadEnter: return .enter
@@ -366,15 +427,24 @@ final class OverlayView: NSView {
         return result
     }
 
-    private func refresh() {
+    private func refresh(announceToolChange: Bool = false) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         syncCursor()
 
+        if machine.activeTool != lastShownTool {
+            if announceToolChange {
+                showHUD(machine.activeTool == .rectangle ? "Rectangle tool — D or Esc to exit" : "Selection mode", duration: 1.6)
+            }
+            lastShownTool = machine.activeTool
+        }
+
         // Without a selection, the window (or screen) a click would capture gets an accent tint.
         let hovered = machine.selection == nil ? machine.hoveredWindow : nil
         let selection = machine.selection.flatMap { $0.width >= 1 && $0.height >= 1 ? $0 : nil }
+        let rectangles = machine.drawnRectangles + [machine.draftRectangle].compactMap { $0 }
+        annotationsView.update(rectangles: rectangles, selection: selection)
 
         if let hovered {
             let inset = hovered.size == bounds.size ? 1 : 0
@@ -406,7 +476,7 @@ final class OverlayView: NSView {
             antsLayer.path = outline
             antsLayer.isHidden = false
 
-            let showHandles = !machine.quickCapture && machine.phase == .idle && machine.mode.selectsRegion
+            let showHandles = !machine.quickCapture && machine.phase == .idle && machine.mode.selectsRegion && machine.activeTool == nil
             if showHandles {
                 let handles = CGMutablePath()
                 for handle in SelectionStateMachine.Handle.allCases {
@@ -474,6 +544,17 @@ final class OverlayView: NSView {
         let magnifierOffset = (magnifierEnabled && magnifier != nil) ? magnifierSize.height : 0
         cursorLabel.setFrameOrigin(CGPoint(x: origin.x, y: origin.y + magnifierOffset))
         cursorLabel.isHidden = !showsTools
+
+        let toolbarState = ToolbarState(
+            mode: machine.mode,
+            hasSelection: selection != nil,
+            activeTool: machine.activeTool,
+            canUndo: machine.canUndoAnnotation
+        )
+        if toolbarState != lastReportedToolbarState {
+            lastReportedToolbarState = toolbarState
+            delegate?.overlayViewDidUpdateState(self)
+        }
     }
 
     private static func makeLabel(fontSize: CGFloat = 11) -> NSTextField {
@@ -485,6 +566,47 @@ final class OverlayView: NSView {
         label.layer?.cornerCurve = .continuous
         label.isHidden = true
         return label
+    }
+}
+
+/// Draws completed and draft rectangles clipped to the active selection, matching `AnnotationRenderer`.
+private final class OverlayAnnotationsView: NSView {
+    private let scale: CGFloat
+    private var rectangles: [SelectionStateMachine.OverlayRectangle] = []
+    private var selection: CGRect?
+
+    init(scale: CGFloat) {
+        self.scale = scale > 0 ? scale : 1
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func update(rectangles: [SelectionStateMachine.OverlayRectangle], selection: CGRect?) {
+        guard rectangles != self.rectangles || selection != self.selection else { return }
+        self.rectangles = rectangles
+        self.selection = selection
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !rectangles.isEmpty, let selection, let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        context.clip(to: selection)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        for item in rectangles {
+            let pointWidth = item.lineWidth / scale
+            let rect = item.rect.standardized.insetBy(dx: pointWidth / 2, dy: pointWidth / 2)
+            context.setStrokeColor(CGColor(srgbRed: item.color.red, green: item.color.green, blue: item.color.blue, alpha: item.color.alpha))
+            context.setLineWidth(pointWidth)
+            context.stroke(rect)
+        }
+        context.restoreGState()
     }
 }
 

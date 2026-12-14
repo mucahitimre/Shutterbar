@@ -436,4 +436,147 @@ struct SelectionStateMachineTests {
         _ = sm.mouseUp(at: CGPoint(x: 600, y: 560))
         #expect(sm.selection == CGRect(x: 500, y: 500, width: 100, height: 60))
     }
+
+    // MARK: Rectangle tool
+
+    @Test func rectangleToolRequiresSelectionAndSelectionMode() {
+        var sm = machine(quick: false)
+        #expect(sm.key(.toggleRectangleTool) == .none)
+        #expect(sm.activeTool == nil)
+
+        sm.mode = .scrolling
+        _ = sm.mouseDown(at: CGPoint(x: 100, y: 100))
+        _ = sm.mouseUp(at: CGPoint(x: 300, y: 300))
+        _ = sm.key(.toggleRectangleTool)
+        #expect(sm.activeTool == nil)
+    }
+
+    @Test func rectangleToolTogglesWithDAndResetsCursorZone() {
+        var sm = machine(quick: false)
+        _ = sm.mouseDown(at: CGPoint(x: 100, y: 100))
+        _ = sm.mouseUp(at: CGPoint(x: 300, y: 300))
+        sm.mouseMoved(to: CGPoint(x: 200, y: 200))
+        #expect(sm.pointerZone == .move)
+
+        #expect(sm.key(.toggleRectangleTool) == .none)
+        #expect(sm.activeTool == .rectangle)
+        #expect(sm.pointerZone == .draw)
+
+        #expect(sm.key(.toggleRectangleTool) == .none)
+        #expect(sm.activeTool == nil)
+        #expect(sm.pointerZone == .move)
+    }
+
+    @Test func rectangleToolDrawsClampedToSelectionWithoutChangingSelection() {
+        var sm = machine(quick: false)
+        _ = sm.mouseDown(at: CGPoint(x: 100, y: 100))
+        _ = sm.mouseUp(at: CGPoint(x: 300, y: 300))
+        sm.annotationColor = .blue
+        sm.annotationLineWidth = Annotation.LineWidth.thick.pixels
+        _ = sm.key(.toggleRectangleTool)
+
+        // Click outside selection is ignored and keeps the selection intact.
+        _ = sm.mouseDown(at: CGPoint(x: 20, y: 20))
+        _ = sm.mouseUp(at: CGPoint(x: 50, y: 50))
+        #expect(sm.drawnRectangles.isEmpty)
+        #expect(sm.selection == CGRect(x: 100, y: 100, width: 200, height: 200))
+
+        // Dragging past the selection edge clamps to the selection bounds.
+        _ = sm.mouseDown(at: CGPoint(x: 150, y: 150))
+        sm.mouseDragged(to: CGPoint(x: 450, y: 220))
+        #expect(sm.draftRectangle?.rect == CGRect(x: 150, y: 150, width: 150, height: 70))
+        _ = sm.mouseUp(at: CGPoint(x: 450, y: 220))
+
+        #expect(sm.selection == CGRect(x: 100, y: 100, width: 200, height: 200))
+        #expect(sm.drawnRectangles == [
+            SelectionStateMachine.OverlayRectangle(
+                rect: CGRect(x: 150, y: 150, width: 150, height: 70),
+                color: .blue,
+                lineWidth: 12
+            ),
+        ])
+    }
+
+    @Test func rectangleToolSupportsShiftSquare() {
+        var sm = machine(quick: false)
+        _ = sm.mouseDown(at: CGPoint(x: 100, y: 100))
+        _ = sm.mouseUp(at: CGPoint(x: 400, y: 400))
+        _ = sm.key(.toggleRectangleTool)
+
+        _ = sm.mouseDown(at: CGPoint(x: 150, y: 150))
+        sm.mouseDragged(to: CGPoint(x: 300, y: 210), modifiers: .shift)
+        _ = sm.mouseUp(at: CGPoint(x: 300, y: 210))
+        #expect(sm.drawnRectangles.first?.rect == CGRect(x: 150, y: 150, width: 60, height: 60))
+    }
+
+    @Test func escapeClosesDraftThenToolThenOverlay() {
+        var sm = machine(quick: false)
+        _ = sm.mouseDown(at: CGPoint(x: 100, y: 100))
+        _ = sm.mouseUp(at: CGPoint(x: 300, y: 300))
+        _ = sm.key(.toggleRectangleTool)
+
+        // While dragging: first Esc cancels only the current draft stroke.
+        _ = sm.mouseDown(at: CGPoint(x: 120, y: 120))
+        sm.mouseDragged(to: CGPoint(x: 200, y: 200))
+        #expect(sm.key(.escape) == .none)
+        #expect(sm.phase == .idle)
+        #expect(sm.draftRectangle == nil)
+        #expect(sm.activeTool == .rectangle)
+
+        // Idle with tool open: Esc closes the tool, keeps selection.
+        #expect(sm.key(.escape) == .none)
+        #expect(sm.activeTool == nil)
+        #expect(sm.selection == CGRect(x: 100, y: 100, width: 200, height: 200))
+
+        // Tool already closed: Esc cancels the overlay.
+        #expect(sm.key(.escape) == .cancel)
+    }
+
+    @Test func undoAndRedoOverlayRectangles() {
+        var sm = machine(quick: false)
+        _ = sm.mouseDown(at: CGPoint(x: 100, y: 100))
+        _ = sm.mouseUp(at: CGPoint(x: 400, y: 400))
+        _ = sm.key(.toggleRectangleTool)
+
+        _ = sm.mouseDown(at: CGPoint(x: 110, y: 110))
+        _ = sm.mouseUp(at: CGPoint(x: 160, y: 160))
+        _ = sm.mouseDown(at: CGPoint(x: 200, y: 200))
+        _ = sm.mouseUp(at: CGPoint(x: 260, y: 260))
+        #expect(sm.drawnRectangles.count == 2)
+
+        _ = sm.key(.undoAnnotation)
+        #expect(sm.drawnRectangles.count == 1)
+        #expect(sm.canRedoAnnotation)
+
+        _ = sm.key(.redoAnnotation)
+        #expect(sm.drawnRectangles.count == 2)
+
+        _ = sm.key(.undoAnnotation)
+        _ = sm.mouseDown(at: CGPoint(x: 280, y: 280))
+        _ = sm.mouseUp(at: CGPoint(x: 320, y: 320))
+        #expect(!sm.canRedoAnnotation)
+    }
+
+    @Test func annotationsConvertToCroppedPixelCoordinates() {
+        var sm = machine(quick: false, scale: 2)
+        _ = sm.mouseDown(at: CGPoint(x: 100, y: 100))
+        _ = sm.mouseUp(at: CGPoint(x: 300, y: 300))
+        sm.annotationColor = .green
+        sm.annotationLineWidth = 6
+        _ = sm.key(.toggleRectangleTool)
+
+        _ = sm.mouseDown(at: CGPoint(x: 120, y: 140))
+        _ = sm.mouseUp(at: CGPoint(x: 220, y: 200))
+
+        let selection = sm.selection!
+        let annotations = sm.annotations(in: selection, scale: 2)
+        #expect(annotations == [
+            Annotation(.rectangle(CGRect(x: 40, y: 80, width: 200, height: 120)), color: .green, lineWidth: 6),
+        ])
+
+        // Delete clears both selection and rectangles.
+        _ = sm.key(.delete)
+        #expect(sm.activeTool == nil)
+        #expect(sm.drawnRectangles.isEmpty)
+    }
 }

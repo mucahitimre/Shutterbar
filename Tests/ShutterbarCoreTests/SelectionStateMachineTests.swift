@@ -532,6 +532,29 @@ struct SelectionStateMachineTests {
         #expect(sm.key(.escape) == .cancel)
     }
 
+    @Test func deleteWithRectangleToolRemovesLastRectangleOnly() {
+        var sm = machine(quick: false)
+        _ = sm.mouseDown(at: CGPoint(x: 100, y: 100))
+        _ = sm.mouseUp(at: CGPoint(x: 400, y: 400))
+        _ = sm.key(.toggleRectangleTool)
+        _ = sm.mouseDown(at: CGPoint(x: 110, y: 110))
+        _ = sm.mouseUp(at: CGPoint(x: 160, y: 160))
+        _ = sm.mouseDown(at: CGPoint(x: 200, y: 200))
+        _ = sm.mouseUp(at: CGPoint(x: 260, y: 260))
+
+        #expect(sm.key(.delete) == .none)
+        #expect(sm.selection != nil)
+        #expect(sm.activeTool == .rectangle)
+        #expect(sm.drawnRectangles.count == 1)
+        #expect(sm.canRedoAnnotation)
+
+        // Tool off: Delete clears the selection and the drawings as before.
+        _ = sm.key(.toggleRectangleTool)
+        _ = sm.key(.delete)
+        #expect(sm.selection == nil)
+        #expect(sm.drawnRectangles.isEmpty)
+    }
+
     @Test func undoAndRedoOverlayRectangles() {
         var sm = machine(quick: false)
         _ = sm.mouseDown(at: CGPoint(x: 100, y: 100))
@@ -574,7 +597,8 @@ struct SelectionStateMachineTests {
             Annotation(.rectangle(CGRect(x: 40, y: 80, width: 200, height: 120)), color: .green, lineWidth: 6),
         ])
 
-        // Delete clears both selection and rectangles.
+        // With the tool off, Delete clears both selection and rectangles.
+        _ = sm.key(.toggleRectangleTool)
         _ = sm.key(.delete)
         #expect(sm.activeTool == nil)
         #expect(sm.drawnRectangles.isEmpty)

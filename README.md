@@ -100,7 +100,7 @@ brew install --cask mucahitimre/tap/shutterbar
 
 Or download the latest `Shutterbar-x.y.z.dmg` from [Releases](https://github.com/mucahitimre/Shutterbar/releases) and drag Shutterbar to Applications.
 
-Releases from 0.3.2 on are signed with Developer ID and notarized by Apple, so Shutterbar opens with a normal double-click. (The older 0.3.0 / 0.3.1 pre-releases were not notarized and need right-click → **Open** once.) On first launch Shutterbar asks for Screen Recording permission (see [Permission](#permission)).
+Stable releases (0.3.2, 0.4.0, 0.5.1 and later) are signed with Developer ID and notarized by Apple, so Shutterbar opens with a normal double-click. (The 0.3.0 / 0.3.1 / 0.5.0 pre-releases were not notarized and need right-click → **Open** once.) On first launch Shutterbar asks for Screen Recording permission (see [Permission](#permission)).
 
 There are two builds: the **GitHub build** (Developer ID, not sandboxed) supports automatic scrolling in scrolling capture; a future **App Store build** is sandboxed and offers manual scrolling only, because macOS does not let sandboxed apps receive the Accessibility permission.
 
@@ -140,10 +140,11 @@ Manual test checklist: [docs/manual-test.md](docs/manual-test.md)
 | ⌘⇧X | Capture region: screens freeze, select a region |
 | ⌥⇧5 | Capture last region: captures the last region without opening the overlay |
 
-Shortcuts can be changed in Settings. The overlay opens with a toolbar at the bottom of the screen, modeled on macOS's own screenshot toolbar:
+Shortcuts can be changed in Settings. The overlay dims the screen (the hovered window and the selection stay bright) and opens with a toolbar at the bottom of the screen, modeled on macOS's own screenshot toolbar:
 
 - **Modes:** Capture Entire Screen (click a screen), Capture Selected Window (hover highlights a window, click captures it), Capture Selected Portion (drag a region), Capture Scrolling Region (see below).
 - **Options:** save location, after-capture tasks, self-timer (5 / 10 seconds: choose on the frozen frame, captured live after the countdown), floating thumbnail, remember last selection, magnifier, quick capture, window detection, sound.
+- **Rectangle** (Capture Selected Portion, once a region is selected; same as D): draw rectangles inside the selection before capturing. While it is on, the toolbar also shows color, line width (remembered across captures) and undo.
 - **Capture** (same as Enter) and **Close** (same as Esc).
 
 After a capture a thumbnail appears in the bottom-right corner for a few seconds: click it to annotate (the saved file is replaced), drag it into another app, swipe right to dismiss, or right-click for more.
@@ -163,17 +164,19 @@ Keys inside the overlay:
 | Click on a window | Window detection: the window under the cursor is highlighted, clicking selects it (can be turned off) |
 | Enter / double-click inside | Capture and run the selected after-capture tasks |
 | ⌘C | Capture to the **clipboard only** (after-capture tasks are skipped) |
-| Esc / right-click | Cancel; no file, clipboard unchanged |
+| D | Rectangle tool on / off (needs a selection). Drag inside the selection to draw; Shift for a square |
+| ⌘Z / ⇧⌘Z | Undo / redo the last rectangle |
+| Esc / right-click | Cancel; no file, clipboard unchanged. With the rectangle tool on, Esc first turns the tool off |
 | Shift (while drawing) | Square |
 | ⌥ (while drawing) | Move the selection |
 | Arrow / Shift+Arrow | Move the cursor or selection by 1 / 10 pixels |
-| Delete | Clear the selection |
+| Delete | Clear the selection (and its rectangles). With the rectangle tool on, remove the last rectangle |
 | Space | All screens (one file per screen) |
 | ~ / ` | The screen under the cursor |
 | 1 … 9, 0 | The whole screen with that number (system screen order; 0 = tenth) |
 | Mouse wheel | Magnifier size (7…31 pixels, remembered) |
 
-**After-capture tasks** (menu > After capture, or Settings) run in this order: annotation editor → save to file → copy to clipboard (PNG + TIFF, optionally the file URL) → show in Finder → notification (with thumbnail; clicking it reveals the file). Default: save + clipboard. If one task fails the others still run, and failures are summarized in a single notification. Files go to `~/Pictures/Shutterbar/yyyy-MM/Screenshot_yyyy-MM-dd_HH-mm-ss.png`; the folder can be changed in Settings (security-scoped bookmark, falls back to the default if it becomes inaccessible).
+**After-capture tasks** (menu > After capture, or Settings) run in this order: annotation editor → save to file → copy to clipboard (PNG + TIFF, optionally the file URL) → show in Finder → notification (with thumbnail; clicking it reveals the file). Default: save + clipboard. If one task fails the others still run, and failures are summarized in a single notification. Files go to `~/Pictures/Shutterbar/yyyy-MM/Screenshot_yyyy-MM-dd_HH-mm-ss.png`; the folder can be changed in Settings (security-scoped bookmark, falls back to the default if it becomes inaccessible). Menu > **Open Folder** opens the save folder in Finder.
 
 **Last region:** after every region capture the display UUID and rect are stored (kept across relaunches). The region overlay shows it as a faint dashed outline; Enter accepts it. If the display is gone or the rect no longer fits, ⌥⇧5 opens the overlay with "Last region is not valid for this display layout". Window captures (clicking a detected window without changing it) and Space / ~ captures do not change the last region; only drawn regions are remembered.
 
@@ -231,7 +234,7 @@ Freeze: on the hotkey all screens are captured in parallel with `SCScreenshotMan
 
 - No selection spanning multiple screens; the selection is clamped to the screen where it started.
 - Only window detection, no control (button etc.) detection.
-- Drawn annotations cannot be selected, moved or deleted individually; use undo.
+- Drawn annotations (in the editor and the overlay rectangles) cannot be selected, moved or deleted individually; use undo.
 - The self-timer and scrolling capture take live frames, so they are the paths that do not use the frozen frame.
 - Scrolling capture needs overlapping content between frames; an area that is entirely blank while you scroll past it cannot be matched (the frame is skipped).
 - Automatic scrolling needs the Accessibility permission and is only available in the GitHub (non-sandboxed) build.

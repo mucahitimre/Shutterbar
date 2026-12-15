@@ -332,6 +332,11 @@ public struct SelectionStateMachine: Sendable {
             drawnRectangles.append(next)
             return .none
         case .delete:
+            // With the rectangle tool on, Delete removes the last rectangle (redo brings it back) instead of
+            // throwing away the selection and every drawing.
+            if activeTool != nil {
+                return self.key(.undoAnnotation)
+            }
             selection = nil
             clearAnnotations()
             phase = .idle

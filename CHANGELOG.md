@@ -4,6 +4,14 @@ All notable changes to Shutterbar (called MacShot up to 0.3.2) are documented he
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-15
+
+### Changed
+- Signed with Developer ID and notarized by Apple again (0.5.0 was a pre-release without notarization), so Shutterbar opens with a normal double-click and the Homebrew cask follows this version.
+
+### Fixed
+- With the overlay rectangle tool on, **Delete** now removes the last rectangle (⇧⌘Z brings it back) instead of clearing the selection and every rectangle.
+
 ## [0.5.0] - 2026-12-15
 
 ### Added
@@ -74,7 +82,8 @@ All notable changes to Shutterbar (called MacShot up to 0.3.2) are documented he
 - Last region: remembered across relaunches, previewed in the overlay, captured directly with ⌥⇧5, with a fallback when the display layout changed.
 - Magnifier, launch at login, permission onboarding, hotkey registration check with fallback shortcuts.
 
-[Unreleased]: https://github.com/mucahitimre/Shutterbar/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/mucahitimre/Shutterbar/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/mucahitimre/Shutterbar/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/mucahitimre/Shutterbar/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/mucahitimre/Shutterbar/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/mucahitimre/Shutterbar/compare/v0.3.1...v0.3.2
